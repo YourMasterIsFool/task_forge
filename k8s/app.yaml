@@ -1,0 +1,123 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: task-forge
+  namespace: task-forge
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: task-forge
+  template:
+    metadata:
+      labels:
+        app: task-forge
+    spec:
+      terminationGracePeriodSeconds: 30
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    app: task-forge
+      initContainers:
+        - name: wait-for-dependencies
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - >-
+              until nc -z task-forge-postgres 5432 && nc -z task-forge-rabbitmq 5672;
+              do sleep 2; done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 8Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+      containers:
+        - name: task-forge
+          image: task-forge:local
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: task-forge-db
+                  key: password
+            - name: DATABASE_URL
+              value: postgres://task_forge:$(DB_PASSWORD)@task-forge-postgres.task-forge.svc.cluster.local:5432/task_forge
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: "8080"
+            - name: RUST_LOG
+              value: task_forge=info,tower_http=warn
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: task-forge-rabbitmq-auth
+                  key: username
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: task-forge-rabbitmq-auth
+                  key: password
+            - name: RABBIT_MQ_URL
+              value: amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@task-forge-rabbitmq:5672/task_forge
+            - name: RABBIT_MQ_EXCHANGE
+              value: task_forge
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 6
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 250m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: task-forge
+  namespace: task-forge
+spec:
+  selector:
+    app: task-forge
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+  type: LoadBalancer

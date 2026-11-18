@@ -1,0 +1,7 @@
+{
+  "name": "task-forge-tests",
+  "private": true,
+  "scripts": {
+    "test:node": "node --test tests/node/*.test.mjs"
+  }
+}
