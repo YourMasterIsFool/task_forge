@@ -1,14 +1,26 @@
-use std::env;
+use std::{
+    env,
+    fmt::Display,
+    num::{NonZeroU8, NonZeroU16},
+    str::FromStr,
+};
+
+use anyhow::{Context, Result};
 
 use dotenvy::dotenv;
 
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
+    pub migration_database_url: String,
     pub host: String,
     pub port: String,
     pub rabbit_mq_url: String,
     pub rabbitmq_exchange: String,
+    pub email_worker_consumers: NonZeroU8,
+    pub email_worker_max_in_flight: NonZeroU16,
+    pub task_worker_consumers: NonZeroU8,
+    pub task_worker_max_in_flight: NonZeroU16,
 }
 
 impl Config {
@@ -20,12 +32,72 @@ impl Config {
         let rabbitmq_exchange =
             env::var("RABBIT_MQ_EXCHANGE").expect("RABBIT_MQ_EXCHANGE NOT DEFINED");
         let database_url = env::var("DATABASE_URL").expect("DATABASE_URL NOT DEFINED");
+        let migration_database_url = match env::var("MIGRATION_DATABASE_URL") {
+            Ok(url) => url,
+            Err(env::VarError::NotPresent) => database_url.clone(),
+            Err(err) => return Err(err).context("failed to read MIGRATION_DATABASE_URL"),
+        };
         Ok(Self {
             database_url,
+            migration_database_url,
             host,
             port,
             rabbit_mq_url,
             rabbitmq_exchange,
+            email_worker_consumers: worker_setting("EMAIL_WORKER_CONSUMERS", "2")?,
+            email_worker_max_in_flight: worker_setting("EMAIL_WORKER_MAX_IN_FLIGHT", "32")?,
+            task_worker_consumers: worker_setting("TASK_WORKER_CONSUMERS", "2")?,
+            task_worker_max_in_flight: worker_setting("TASK_WORKER_MAX_IN_FLIGHT", "32")?,
         })
+    }
+}
+
+fn parse_worker_setting<T: FromStr>(name: &str, value: &str) -> Result<T>
+where
+    T::Err: Display,
+{
+    value.parse().map_err(|err| {
+        anyhow::anyhow!(
+            "invalid {name}={value:?}: {err}; use a positive integer within the supported range"
+        )
+    })
+}
+
+fn worker_setting<T: FromStr>(name: &str, default: &str) -> Result<T>
+where
+    T::Err: Display,
+{
+    let value = match env::var(name) {
+        Ok(value) => value,
+        Err(env::VarError::NotPresent) => default.to_owned(),
+        Err(err) => return Err(err).with_context(|| format!("failed to read {name}")),
+    };
+    parse_worker_setting(name, &value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_settings_require_positive_values_within_range() {
+        assert_eq!(
+            parse_worker_setting::<NonZeroU8>("CONSUMERS", "2")
+                .unwrap()
+                .get(),
+            2
+        );
+        assert_eq!(
+            parse_worker_setting::<NonZeroU16>("IN_FLIGHT", "32")
+                .unwrap()
+                .get(),
+            32
+        );
+        for value in ["0", "-1", "invalid", "256"] {
+            assert!(parse_worker_setting::<NonZeroU8>("CONSUMERS", value).is_err());
+        }
+        for value in ["0", "65536", "invalid"] {
+            assert!(parse_worker_setting::<NonZeroU16>("IN_FLIGHT", value).is_err());
+        }
     }
 }

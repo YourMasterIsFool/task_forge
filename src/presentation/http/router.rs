@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{Router, response::IntoResponse, routing::get};
 
-use crate::{app_state::AppState, routes::task_router::TaskRouter};
+use crate::{app_state::AppState, presentation::http::task_router::TaskRouter};
 
 pub struct MainRouter {
     app_state: Arc<AppState>,

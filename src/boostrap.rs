@@ -1,28 +1,35 @@
-use std::{any, sync::Arc, thread, time::Duration};
 use anyhow::Context;
+use std::{any, sync::Arc, thread, time::Duration};
 
 use tokio::task::JoinSet;
 
 use crate::{
     app_state::AppState,
+    application::usecases::usecases::Usecases,
     config::{config::Config, database::Database},
     core::{
         consumer::{Consumer, ConsumerRegistry},
         publisher::Publisher,
         worker::WorkerSpec,
     },
-    infra::rabbit_mq::{self, Rabbitmq},
-    routes::router::MainRouter,
-    usecase::usecases::Usecases,
-    utils::worker_retry::WorkerRetry,
+    infra::{
+        persistence::repositories::task_repo_impl::TaskRepoImpl,
+        rabbit_mq::{self, Rabbitmq},
+    },
     metrics::AppMetrics,
+    presentation::http::router::MainRouter,
+    repositories::Repositories,
+    utils::worker_retry::WorkerRetry,
     workers::{email::EmailWorker, task::TaskWorker},
 };
+
+// create  repositories struct
 
 pub async fn generate_worker(
     rabit_publisher: Arc<dyn Publisher>,
     rabbit_mq: Arc<Rabbitmq>,
     usecases: Arc<Usecases>,
+    config: Config,
 ) -> anyhow::Result<()> {
     tracing::info!("generate worker");
     let email_worker = Arc::new(EmailWorker::new(rabit_publisher.clone()));
@@ -38,7 +45,8 @@ pub async fn generate_worker(
 
     let worker_specs: Vec<WorkerSpec> = vec![
         WorkerSpec {
-            concurency: 3,
+            concurency: config.email_worker_consumers.get(),
+            max_in_flight: config.email_worker_max_in_flight.get(),
             routing_key: "email_route".into(),
             consumer: "email_consumer".into(),
             queue: "email_jobs".into(),
@@ -46,7 +54,8 @@ pub async fn generate_worker(
             handler: email_worker,
         },
         WorkerSpec {
-            concurency: 3,
+            concurency: config.task_worker_consumers.get(),
+            max_in_flight: config.task_worker_max_in_flight.get(),
             routing_key: "task_forge_route".into(),
             consumer: "task_forge_consumer".into(),
             queue: "task_forge_jobs".into(),
@@ -72,6 +81,7 @@ pub async fn generate_worker(
             let consumer = format!("{}-{}", worker.consumer.clone(), concurency);
             let routing_key = worker.routing_key.clone();
             let queue = worker.queue.clone();
+            let max_in_flight = worker.max_in_flight;
             let registry = arc_registry.clone();
             tasks.spawn(async move {
                 tracing::info!(
@@ -79,10 +89,18 @@ pub async fn generate_worker(
                     consumer = %consumer,
 
                     queue = %queue,
+                    max_in_flight,
                     "consumer started"
                 );
                 let result = rabit
-                    .consume(&registry_name, &routing_key, &queue, &consumer, registry)
+                    .consume(
+                        &registry_name,
+                        &routing_key,
+                        &queue,
+                        &consumer,
+                        max_in_flight,
+                        registry,
+                    )
                     .await;
 
                 match &result {
@@ -112,16 +130,21 @@ pub async fn generate_worker(
 }
 pub async fn boostrap() -> anyhow::Result<()> {
     // init config
-    let config = Config::new().expect("Failed Init config");
+    let config = Config::new().context("failed to initialize config")?;
 
     // let init database
-    let database = Database::new(&config.database_url)
+    let migration_database = Database::new(&config.migration_database_url)
         .await
-        .expect("Failed init database");
+        .context("failed to connect to migration database")?;
     sqlx::migrate!("./migrations")
-        .run(&database.client)
+        .run(&migration_database.client)
         .await
         .context("Failed run database migrations")?;
+    migration_database.client.close().await;
+
+    let database = Database::new(&config.database_url)
+        .await
+        .context("failed to connect to application database")?;
 
     // let init handler
     //
@@ -131,10 +154,13 @@ pub async fn boostrap() -> anyhow::Result<()> {
 
     let rabbit_publiser: Arc<dyn Publisher> = rabbit.clone();
 
+    let repositories = Arc::new(Repositories::new(database_arc.clone()));
     let usecase = Arc::new(Usecases::new(
         Arc::clone(&database_arc),
         Arc::clone(&rabbit_publiser),
+        Arc::clone(&repositories),
     ));
+
     let metrics = Arc::new(AppMetrics::new()?);
     let app_state = Arc::new(AppState {
         usecases: usecase.clone(),
@@ -153,6 +179,7 @@ pub async fn boostrap() -> anyhow::Result<()> {
         rabbit_publiser.clone(),
         rabbit.clone(),
         usecase.clone(),
+        config,
     ));
 
     tokio::select! {

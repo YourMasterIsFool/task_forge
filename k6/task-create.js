@@ -4,29 +4,25 @@ import { check } from 'k6';
 const baseUrl = __ENV.BASE_URL || 'http://localhost:8080';
 
 export const options = {
+  discardResponseBodies: true,
+  summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
+
   scenarios: {
     task_creation: {
-      executor: 'ramping-arrival-rate',
-      startRate: 10,
+      executor: 'constant-arrival-rate',
+      rate: Number(__ENV.RPS || 2000),
       timeUnit: '1s',
-      preAllocatedVUs: 500,
-      maxVUs: 2000,
-      stages: [
-        { duration: '10s', target: 50 },
-        { duration: '10s', target: 100 },
-        { duration: '10s', target: 200 },
-        { duration: '10s', target: 300 },
-        { duration: '10s', target: 400 },
-        { duration: '10s', target: 500 },
-        { duration: '1m', target: 500 },
-        { duration: '30s', target: 0 },
-      ],
+      duration: __ENV.DURATION || '30s',
+      preAllocatedVUs: Number(__ENV.PREALLOCATED_VUS || 2000),
+      maxVUs: Number(__ENV.MAX_VUS || 10000),
     },
   },
+
   thresholds: {
     dropped_iterations: ['count==0'],
     http_req_failed: ['rate<0.01'],
     http_req_duration: ['p(95)<1000'],
+    checks: ['rate>0.99'],
   },
 };
 
@@ -40,10 +36,10 @@ export default function () {
 
   const response = http.post(`${baseUrl}/task/create`, payload, {
     headers: { 'Content-Type': 'application/json' },
+    redirects: 0,
   });
 
   check(response, {
     'create task returns 200': (r) => r.status === 200,
   });
-
 }

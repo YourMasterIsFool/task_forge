@@ -4,14 +4,6 @@ namespace: task-forge
 resources:
   - namespace-secrets.yaml
   - postgres.yaml
+  - pgbouncer.yaml
   - rabbitmq.yaml
   - app.yaml
-  - monitoring.yaml
-
-configMapGenerator:
-  - name: grafana-dashboard-task-forge
-    files:
-      - task-forge.json=task-forge-dashboard.json
-
-generatorOptions:
-  disableNameSuffixHash: true

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "signal"]}
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"]}
 axum = { version = "0.7.9" }
 serde = { version = "1.0.229" }
 tower-http = { version = "0.6", features = ["cors", "trace"]}

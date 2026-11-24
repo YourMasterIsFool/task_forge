@@ -24,7 +24,6 @@ impl EmailWorker {
 impl WorkerHandler for EmailWorker {
     async fn run(&self, worker_payload: &WorkerPayload) -> anyhow::Result<()> {
         let publisher = self.publisher.clone();
-        sleep(Duration::from_secs(6)).await;
         let payload = PayloadPublisher {
             registry_name: "task_forge".into(),
             payload: json!({

@@ -15,6 +15,31 @@ services:
       timeout: 5s
       retries: 10
 
+  pgbouncer:
+    image: edoburu/pgbouncer:v1.26.0-p0
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: task_forge
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      AUTH_TYPE: scram-sha-256
+      POOL_MODE: transaction
+      DEFAULT_POOL_SIZE: "20"
+      MAX_DB_CONNECTIONS: "50"
+      MAX_CLIENT_CONN: "200"
+      MAX_PREPARED_STATEMENTS: "100"
+    ports:
+      - "127.0.0.1:6432:5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U postgres -d task_forge"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   rabbitmq:
     image: rabbitmq:3-management-alpine
     environment:
@@ -34,7 +59,8 @@ services:
     build:
       context: .
     environment:
-      DATABASE_URL: postgres://postgres:postgres@postgres:5432/task_forge
+      DATABASE_URL: postgres://postgres:postgres@pgbouncer:5432/task_forge
+      MIGRATION_DATABASE_URL: postgres://postgres:postgres@postgres:5432/task_forge
       HOST: 0.0.0.0
       PORT: 8080
       RUST_LOG: task_forge=debug
@@ -42,6 +68,8 @@ services:
       RABBIT_MQ_EXCHANGE: task_forge
     depends_on:
       postgres:
+        condition: service_healthy
+      pgbouncer:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy

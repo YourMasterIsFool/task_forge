@@ -11,6 +11,7 @@ pub struct WorkerSpec {
     pub queue: String,
     pub consumer: String,
     pub concurency: u8,
+    pub max_in_flight: u16,
     pub registry_name: String,
     pub handler: Arc<dyn WorkerHandler>,
 }

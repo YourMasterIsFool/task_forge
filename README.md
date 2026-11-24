@@ -20,7 +20,7 @@ Task Forge adalah layanan task processing berbasis Rust yang menerima task melal
 Client
   │
   ▼
-Axum API ───────► PostgreSQL
+Axum API ───────► PgBouncer ─────► PostgreSQL
   │
   └─────────────► RabbitMQ ─────► Workers
                                   ├── email_worker
@@ -65,6 +65,7 @@ Service yang tersedia:
 | --- | --- | --- |
 | Task Forge | `http://localhost:8080` | HTTP API |
 | PostgreSQL | `localhost:5432` | Database task |
+| PgBouncer | `localhost:6432` | Connection pool PostgreSQL |
 | RabbitMQ AMQP | `localhost:5673` | Message broker |
 | RabbitMQ Management | `http://localhost:15673` | User/password: `task_forge` |
 | Prometheus | `http://localhost:9090` | Metrics server |
@@ -94,7 +95,7 @@ Gunakan `docker compose down -v` jika volume database juga ingin dihapus.
 Jalankan dependency terlebih dahulu:
 
 ```bash
-docker compose up -d postgres rabbitmq
+docker compose up -d postgres pgbouncer rabbitmq
 ```
 
 Salin konfigurasi environment:
@@ -115,12 +116,27 @@ Aplikasi akan menjalankan migrasi database secara otomatis dan listen pada `HOST
 
 | Variable | Wajib | Default pada contoh | Keterangan |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | Ya | `postgres://postgres:postgres@localhost:5432/task_forge` | Connection string PostgreSQL |
+| `DATABASE_URL` | Ya | `postgres://postgres:postgres@localhost:6432/task_forge` | Connection string aplikasi melalui PgBouncer |
+| `MIGRATION_DATABASE_URL` | Tidak | `postgres://postgres:postgres@localhost:5432/task_forge` | Koneksi langsung PostgreSQL untuk migrasi; jika tidak diset, menggunakan `DATABASE_URL` |
 | `HOST` | Ya | `0.0.0.0` | Host HTTP server |
 | `PORT` | Ya | `8080` | Port HTTP server |
 | `RUST_LOG` | Tidak | `task_forge=debug` | Level logging Rust |
 | `RABBIT_MQ_URL` | Ya | `amqp://task_forge:task_forge@localhost:5672/task_forge` | Connection string RabbitMQ |
 | `RABBIT_MQ_EXCHANGE` | Ya | `task_forge` | Nama exchange RabbitMQ |
+| `EMAIL_WORKER_CONSUMERS` | Tidak | `2` | Jumlah email consumer per instance, dari 1 sampai 255 |
+| `EMAIL_WORKER_MAX_IN_FLIGHT` | Tidak | `32` | Batas job email bersamaan per consumer dan prefetch RabbitMQ, dari 1 sampai 65535 |
+| `TASK_WORKER_CONSUMERS` | Tidak | `2` | Jumlah task consumer per instance, dari 1 sampai 255 |
+| `TASK_WORKER_MAX_IN_FLIGHT` | Tidak | `32` | Batas job task bersamaan per consumer dan prefetch RabbitMQ, dari 1 sampai 65535 |
+
+Contohnya, `EMAIL_WORKER_CONSUMERS=2` dan `EMAIL_WORKER_MAX_IN_FLIGHT=32`
+mengizinkan maksimal 64 job email aktif per Pod. Dengan dua Pod, batas totalnya
+128 job. Nilai harus berupa bilangan bulat positif; ubah environment lalu restart
+aplikasi agar konfigurasi baru dipakai.
+
+PgBouncer menggunakan transaction pooling dengan default 20 koneksi backend,
+maksimal 50 koneksi backend per database, dan prepared statement tracking aktif.
+Ketika `DATABASE_URL` melewati transaction pooling, set `MIGRATION_DATABASE_URL`
+langsung ke PostgreSQL karena SQLx migration memakai session advisory lock.
 
 ## API
 
@@ -220,6 +236,16 @@ Base URL dapat diubah dengan environment variable:
 ```bash
 BASE_URL=http://localhost:8080 k6 run k6/task-create.js
 ```
+
+Untuk mengukur 2.000 request/detik pada `POST /task/create`, gunakan database
+dan RabbitMQ pengujian. Setiap request membuat task dan mengirimkannya ke antrean.
+
+```bash
+RPS=2000 DURATION=30s k6 run k6/task-create.js
+```
+
+Periksa jumlah request, `dropped_iterations`, dan p95/p99. Jumlah request yang
+diterima API dan jumlah job yang selesai diproses worker diukur terpisah.
 
 ## Deployment Kubernetes
 

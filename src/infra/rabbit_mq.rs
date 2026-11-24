@@ -1,16 +1,17 @@
 use std::sync::Arc;
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use futures_lite::StreamExt;
 use lapin::{
+    BasicProperties, Channel, Connection, ConnectionProperties,
     options::{
         BasicAckOptions, BasicConsumeOptions, BasicPublishOptions, BasicQosOptions,
         BasicRejectOptions, ExchangeDeclareOptions, QueueBindOptions, QueueDeclareOptions,
     },
     protocol::basic::Consume,
     types::FieldTable,
-    BasicProperties, Channel, Connection, ConnectionProperties,
 };
+use tokio::task::JoinSet;
 use tracing::instrument;
 
 use crate::{
@@ -122,17 +123,21 @@ impl Consumer for Rabbitmq {
         routing_key: &str,
         queue: &str,
         consumer: &str,
+        max_in_flight: u16,
         handler: Arc<ConsumerRegistry>,
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(max_in_flight > 0, "max_in_flight must be greater than zero");
+        let handler = handler
+            .get(handler_name)
+            .ok_or_else(|| anyhow!("worker is not registered: {handler_name}"))?;
         let channel = self
             .consumer_connection
             .create_channel()
             .await
             .context("rabbit mq create consumer channel")?;
 
-        // Each worker handles one job at a time; buffering more only inflates unacked memory.
         channel
-            .basic_qos(1, BasicQosOptions::default())
+            .basic_qos(max_in_flight, BasicQosOptions::default())
             .await
             .context("configure rabbit mq consumer prefetch")?;
 
@@ -168,51 +173,52 @@ impl Consumer for Rabbitmq {
             )
             .await?;
 
-        // define delivery for get payload
-        while let Some(payload) = consumer.next().await {
-            let deliver = payload?;
-            let worker_payload: WorkerPayload = match serde_json::from_slice(&deliver.data) {
-                Ok(payload) => payload,
-                Err(err) => {
-                    tracing::error!(
-                        worker = %handler_name,
-                        error = %err,
-                        "invalid worker payload"
-                    );
-                    deliver
-                        .reject(BasicRejectOptions { requeue: false })
-                        .await?;
-                    continue;
-                }
-            };
+        let mut tasks = JoinSet::new();
+        let result: anyhow::Result<()> = async {
+            loop {
+                tokio::select! {
+                    result = tasks.join_next(), if !tasks.is_empty() => {
+                        if let Some(result) = result {
+                            result.context("consumer task panicked")??;
+                        }
+                    }
+                    delivery = consumer.next(), if tasks.len() < usize::from(max_in_flight) => {
+                        let delivery = match delivery {
+                            Some(delivery) => delivery.context("receive message")?,
+                            None => anyhow::bail!("rabbit mq consumer stream closed"),
+                        };
+                        let handler = handler.clone();
+                        let handler_name = handler_name.to_owned();
+                        tasks.spawn(async move {
+                            let worker_payload: WorkerPayload = match serde_json::from_slice(&delivery.data) {
+                                Ok(payload) => payload,
+                                Err(err) => {
+                                    tracing::error!(worker = %handler_name, error = %err, "invalid worker payload");
+                                    delivery.reject(BasicRejectOptions { requeue: false }).await?;
+                                    return Ok::<(), anyhow::Error>(());
+                                }
+                            };
 
-            let Some(handler) = handler.get(handler_name) else {
-                tracing::error!(worker = %handler_name, "worker is not registered");
-                deliver
-                    .reject(BasicRejectOptions { requeue: false })
-                    .await?;
-                continue;
-            };
-
-            tracing::debug!(
-                worker = %handler_name,
-                task_id = %worker_payload.task_id,
-                "processing worker task"
-            );
-
-            match handler.run(&worker_payload).await {
-                Ok(()) => deliver.ack(BasicAckOptions::default()).await?,
-                Err(err) => {
-                    tracing::error!(
-                        worker = %handler_name,
-                        error = %err,
-                        "worker failed"
-                    );
-                    deliver.reject(BasicRejectOptions { requeue: true }).await?;
+                            tracing::debug!(worker = %handler_name, task_id = %worker_payload.task_id, "processing worker task");
+                            match handler.run(&worker_payload).await {
+                                Ok(()) => delivery.ack(BasicAckOptions::default()).await?,
+                                Err(err) => {
+                                    tracing::error!(worker = %handler_name, error = %err, "worker failed");
+                                    delivery.reject(BasicRejectOptions { requeue: true }).await?;
+                                }
+                            }
+                            Ok(())
+                        });
+                    }
                 }
             }
-        }
+        }.await;
 
-        Ok(())
+        tasks.abort_all();
+        while tasks.join_next().await.is_some() {}
+        if let Err(err) = channel.close(200, "consumer stopped").await {
+            tracing::warn!(worker = %handler_name, error = %err, "failed to close consumer channel");
+        }
+        result
     }
 }

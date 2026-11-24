@@ -1,11 +1,14 @@
 use std::sync::Arc;
 
+use anyhow::anyhow;
+
 use crate::{
+    application::usecases::usecases::Usecases,
     core::{
         publisher::Publisher,
         worker::{WorkerHandler, WorkerPayload},
     },
-    usecase::{task_usecase::TaskStatus, usecases::Usecases},
+    domain::entities::task_entity::TaskStatus,
     utils::worker_retry::WorkerRetry,
 };
 
@@ -40,8 +43,14 @@ impl WorkerHandler for TaskWorker {
         let worker = move || {
             let usecase = update_usecase.clone();
             let mut task = task.clone();
+
             task.webhook_url = "change into".into();
-            async move { usecase.update_task(&task).await.map(|_| ()) }
+            async move {
+                usecase
+                    .update_task(task.id.clone(), task.into())
+                    .await
+                    .map(|_| ())
+            }
         };
 
         let retry_usecase = task_uc.clone();
@@ -58,15 +67,15 @@ impl WorkerHandler for TaskWorker {
                 let mut task = detail.clone();
                 task.change_status(TaskStatus::Success);
 
-                task_uc.update_task(&task).await?;
+                task_uc.update_task(task.id.clone(), task.into()).await?;
                 Ok(())
             }
             Err(err) => {
                 let mut task = detail.clone();
 
                 task.change_status(TaskStatus::Dlq);
-                task_uc.update_task(&task).await?;
-                Err(err)
+                task_uc.update_task(task.id.clone(), task.into()).await?;
+                Err(anyhow!(err.to_string()))
             }
         }
     }

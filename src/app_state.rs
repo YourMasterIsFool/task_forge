@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
-use crate::usecase::usecases::Usecases;
-use crate::metrics::AppMetrics;
+use crate::{application::usecases::usecases::Usecases, metrics::AppMetrics};
 
 #[derive(Clone)]
 pub struct AppState {

@@ -35,7 +35,7 @@ spec:
             - sh
             - -c
             - >-
-              until nc -z task-forge-postgres 5432 && nc -z task-forge-rabbitmq 5672;
+              until nc -z task-forge-postgres 5432 && nc -z task-forge-pgbouncer 5432 && nc -z task-forge-rabbitmq 5672;
               do sleep 2; done
           resources:
             requests:
@@ -46,7 +46,7 @@ spec:
               memory: 32Mi
       containers:
         - name: task-forge
-          image: task-forge:local
+          image: task-forge:batch-v2
           imagePullPolicy: Never
           ports:
             - name: http
@@ -58,7 +58,9 @@ spec:
                   name: task-forge-db
                   key: password
             - name: DATABASE_URL
-              value: postgres://task_forge:$(DB_PASSWORD)@task-forge-postgres.task-forge.svc.cluster.local:5432/task_forge
+              value: postgres://task_forge:$(DB_PASSWORD)@task-forge-pgbouncer:5432/task_forge
+            - name: MIGRATION_DATABASE_URL
+              value: postgres://task_forge:$(DB_PASSWORD)@task-forge-postgres:5432/task_forge
             - name: HOST
               value: 0.0.0.0
             - name: PORT
@@ -79,6 +81,14 @@ spec:
               value: amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@task-forge-rabbitmq:5672/task_forge
             - name: RABBIT_MQ_EXCHANGE
               value: task_forge
+            - name: EMAIL_WORKER_CONSUMERS
+              value: "2"
+            - name: EMAIL_WORKER_MAX_IN_FLIGHT
+              value: "32"
+            - name: TASK_WORKER_CONSUMERS
+              value: "2"
+            - name: TASK_WORKER_MAX_IN_FLIGHT
+              value: "32"
           startupProbe:
             httpGet:
               path: /health

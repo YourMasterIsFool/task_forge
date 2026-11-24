@@ -37,6 +37,7 @@ pub trait Consumer {
         routing_key: &str,
         queue: &str,
         consumer: &str,
+        max_in_flight: u16,
         handler: Arc<ConsumerRegistry>,
     ) -> anyhow::Result<()>;
 }

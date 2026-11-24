@@ -1,4 +1,4 @@
-use sqlx::{PgPool, Pool, Postgres};
+use sqlx::{Pool, Postgres, postgres::PgPoolOptions};
 
 #[derive(Debug, Clone)]
 pub struct Database {
@@ -7,7 +7,10 @@ pub struct Database {
 
 impl Database {
     pub async fn new(database_url: &str) -> anyhow::Result<Self> {
-        let client = PgPool::connect(database_url).await?;
+        let client = PgPoolOptions::new()
+            .max_connections(25)
+            .connect(database_url)
+            .await?;
 
         Ok(Self { client: client })
     }

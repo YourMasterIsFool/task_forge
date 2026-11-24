@@ -2,6 +2,8 @@
 
 This is a simple local setup without database or RabbitMQ operators. PostgreSQL
 and RabbitMQ each run as one StatefulSet replica with persistent storage.
+PgBouncer runs as a single Deployment in transaction pooling mode. Application
+queries use its Service, and SQLx migrations connect directly to PostgreSQL.
 
 Build and publish the application image as `task-forge:local`, or replace the
 image in `app.yaml` with your registry image.
