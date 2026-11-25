@@ -225,7 +225,8 @@ Gunakan `BASE_URL` untuk menguji instance lain:
 BASE_URL=http://localhost:8080 npm run test:node
 ```
 
-Jalankan load test k6:
+Jalankan load test k6. Secara default, script menggunakan LoadBalancer
+`http://192.168.139.2:8080` dan mode `create` (`POST /task/create`).
 
 ```bash
 k6 run k6/task-create.js
@@ -237,15 +238,72 @@ Base URL dapat diubah dengan environment variable:
 BASE_URL=http://localhost:8080 k6 run k6/task-create.js
 ```
 
-Untuk mengukur 2.000 request/detik pada `POST /task/create`, gunakan database
-dan RabbitMQ pengujian. Setiap request membuat task dan mengirimkannya ke antrean.
+Mode yang tersedia:
+
+| Mode | Endpoint | Keterangan |
+| --- | --- | --- |
+| `create` | `POST /task/create` | PostgreSQL + publish RabbitMQ |
+| `rabbit` | `POST /task/create` | Alias test PostgreSQL + RabbitMQ |
+| `batch-rabbit` | `POST /task/create` | Batch PostgreSQL lalu publish satu message per task |
+| `create-db` | `POST /task/create-db` | PostgreSQL saja |
+| `postgres` | `POST /task/create-db` | Alias test PostgreSQL saja |
+| `detail` | `GET /task/:id` | Membaca detail task; membutuhkan `TASK_ID` |
+| `health` | `GET /health` | Test health endpoint saja |
+
+Untuk test steady load 1.000 request/detik selama 60 detik:
 
 ```bash
-RPS=2000 DURATION=30s k6 run k6/task-create.js
+MODE=create \
+STEADY_LOAD=true \
+TARGET_RPS=1000 \
+STAGE_DURATION=60s \
+PREALLOCATED_VUS=2000 \
+MAX_VUS=5000 \
+HTTP_TIMEOUT=30s \
+k6 run k6/task-create.js
 ```
 
-Periksa jumlah request, `dropped_iterations`, dan p95/p99. Jumlah request yang
-diterima API dan jumlah job yang selesai diproses worker diukur terpisah.
+Contoh test PostgreSQL saja:
+
+```bash
+MODE=postgres STEADY_LOAD=true TARGET_RPS=1000 STAGE_DURATION=60s \
+  PREALLOCATED_VUS=2000 MAX_VUS=5000 HTTP_TIMEOUT=30s \
+  k6 run k6/task-create.js
+```
+
+Contoh test PostgreSQL + RabbitMQ:
+
+```bash
+MODE=rabbit STEADY_LOAD=true TARGET_RPS=1000 STAGE_DURATION=60s \
+  PREALLOCATED_VUS=2000 MAX_VUS=5000 HTTP_TIMEOUT=30s \
+  k6 run k6/task-create.js
+```
+
+Contoh test batch PostgreSQL lalu publish RabbitMQ:
+
+```bash
+MODE=batch-rabbit STEADY_LOAD=true TARGET_RPS=1000 STAGE_DURATION=60s \
+  PREALLOCATED_VUS=2000 MAX_VUS=5000 HTTP_TIMEOUT=30s \
+  k6 run k6/task-create.js
+```
+
+Contoh test detail dan health:
+
+```bash
+MODE=detail TASK_ID=<TASK_ID> STEADY_LOAD=true TARGET_RPS=1000 \
+  STAGE_DURATION=60s PREALLOCATED_VUS=2000 MAX_VUS=5000 \
+  HTTP_TIMEOUT=30s k6 run k6/task-create.js
+
+MODE=health STEADY_LOAD=true TARGET_RPS=1000 STAGE_DURATION=60s \
+  PREALLOCATED_VUS=1500 MAX_VUS=5000 HTTP_TIMEOUT=30s \
+  k6 run k6/task-create.js
+```
+
+Batch terjadi di writer aplikasi, bukan di k6: k6 tetap mengirim request
+individual, lalu aplikasi mengelompokkan write PostgreSQL sesuai konfigurasi
+batch writer. Periksa `dropped_iterations`, p95, p99, dan error rate. Jumlah
+request yang diterima API dan jumlah job yang selesai diproses worker diukur
+terpisah.
 
 ## Deployment Kubernetes
 

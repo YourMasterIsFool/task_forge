@@ -3,7 +3,4 @@ kind: Kustomization
 namespace: task-forge
 resources:
   - namespace-secrets.yaml
-  - postgres.yaml
-  - pgbouncer.yaml
-  - rabbitmq.yaml
   - app.yaml

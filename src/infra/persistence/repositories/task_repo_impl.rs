@@ -1,10 +1,11 @@
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{Context, anyhow};
+use anyhow::{anyhow, Context};
 use tokio::{
     sync::{mpsc, oneshot},
-    time::{Instant, timeout_at},
+    time::{timeout_at, Instant},
 };
+use uuid::Uuid;
 
 use crate::{
     config::database::Database,
@@ -21,11 +22,12 @@ pub struct TaskRepoImpl {
     create_tx: mpsc::Sender<CreateCommand>,
 }
 
-const CREATE_QUEUE_CAPACITY: usize = 1_000;
-const CREATE_BATCH_SIZE: usize = 100;
+const CREATE_QUEUE_CAPACITY: usize = 10_000;
+const CREATE_BATCH_SIZE: usize = 1_000;
 const CREATE_BATCH_WAIT: Duration = Duration::from_millis(10);
 
 struct CreateCommand {
+    id: String,
     task: TaskCreateEntity,
     response: oneshot::Sender<anyhow::Result<String>>,
 }
@@ -99,6 +101,7 @@ async fn insert_create_batch(
     table_name: &str,
     batch: &[CreateCommand],
 ) -> anyhow::Result<Vec<String>> {
+    let ids: Vec<&str> = batch.iter().map(|command| command.id.as_str()).collect();
     let registry_names: Vec<&str> = batch
         .iter()
         .map(|c| c.task.registry_name.as_str())
@@ -113,9 +116,9 @@ async fn insert_create_batch(
     // Keep the prepared statement identical across batch sizes for PgBouncer.
     let sql = format!(
         "WITH batch_input AS MATERIALIZED (
-            SELECT input.*, uuidv7()::text AS id
-            FROM unnest($1::text[], $2::text[], $3::jsonb[], $4::text[])
-                 WITH ORDINALITY AS input(registry_name, webhook_url, payload, status, ordinal)
+            SELECT input.*
+            FROM unnest($1::text[], $2::text[], $3::text[], $4::jsonb[], $5::text[])
+                 WITH ORDINALITY AS input(id, registry_name, webhook_url, payload, status, ordinal)
         ), inserted AS (
             INSERT INTO {table_name} (id, registry_name, webhook_url, payload, status)
             SELECT id, registry_name, webhook_url, payload, status FROM batch_input
@@ -125,6 +128,7 @@ async fn insert_create_batch(
         ORDER BY batch_input.ordinal"
     );
     let ids: Vec<String> = sqlx::query_scalar(&sql)
+        .bind(ids)
         .bind(registry_names)
         .bind(webhook_urls)
         .bind(payloads)
@@ -189,6 +193,7 @@ impl TaskRepository for TaskRepoImpl {
         let (response, result) = oneshot::channel();
         self.create_tx
             .send(CreateCommand {
+                id: Uuid::now_v7().to_string(),
                 task: task.clone(),
                 response,
             })

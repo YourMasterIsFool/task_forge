@@ -4,12 +4,12 @@ metadata:
   name: task-forge
   namespace: task-forge
 spec:
-  replicas: 2
+  replicas: 1
   strategy:
     type: RollingUpdate
     rollingUpdate:
-      maxUnavailable: 0
-      maxSurge: 1
+      maxUnavailable: 1
+      maxSurge: 0
   selector:
     matchLabels:
       app: task-forge
@@ -35,8 +35,8 @@ spec:
             - sh
             - -c
             - >-
-              until nc -z task-forge-postgres 5432 && nc -z task-forge-pgbouncer 5432 && nc -z task-forge-rabbitmq 5672;
-              do sleep 2; done
+              until nc -z host.docker.internal 6432 && nc -z host.docker.internal 5673;
+              do sleep 2; done; sleep 10
           resources:
             requests:
               cpu: 10m
@@ -52,21 +52,22 @@ spec:
             - name: http
               containerPort: 8080
           env:
-            - name: DB_PASSWORD
+            - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: task-forge-db
-                  key: password
-            - name: DATABASE_URL
-              value: postgres://task_forge:$(DB_PASSWORD)@task-forge-pgbouncer:5432/task_forge
+                  key: url
             - name: MIGRATION_DATABASE_URL
-              value: postgres://task_forge:$(DB_PASSWORD)@task-forge-postgres:5432/task_forge
+              valueFrom:
+                secretKeyRef:
+                  name: task-forge-db
+                  key: migration-url
             - name: HOST
               value: 0.0.0.0
             - name: PORT
               value: "8080"
             - name: RUST_LOG
-              value: task_forge=info,tower_http=warn
+              value: task_forge=debug,tower_http=warn
             - name: RABBITMQ_USER
               valueFrom:
                 secretKeyRef:
@@ -78,7 +79,10 @@ spec:
                   name: task-forge-rabbitmq-auth
                   key: password
             - name: RABBIT_MQ_URL
-              value: amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@task-forge-rabbitmq:5672/task_forge
+              valueFrom:
+                secretKeyRef:
+                  name: task-forge-rabbitmq-auth
+                  key: url
             - name: RABBIT_MQ_EXCHANGE
               value: task_forge
             - name: EMAIL_WORKER_CONSUMERS
@@ -89,6 +93,13 @@ spec:
               value: "2"
             - name: TASK_WORKER_MAX_IN_FLIGHT
               value: "32"
+          resources:
+            requests:
+              cpu: 500m
+              memory: 192Mi
+            limits:
+              cpu: "2"
+              memory: 1Gi
           startupProbe:
             httpGet:
               path: /health
@@ -110,13 +121,6 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 6
-          resources:
-            requests:
-              cpu: 250m
-              memory: 192Mi
-            limits:
-              cpu: "1"
-              memory: 512Mi
 ---
 apiVersion: v1
 kind: Service
@@ -131,3 +135,23 @@ spec:
       port: 8080
       targetPort: http
   type: LoadBalancer
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: task-forge
+  namespace: task-forge
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: task-forge
+  minReplicas: 2
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 80

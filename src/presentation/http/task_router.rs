@@ -80,6 +80,8 @@ impl TaskRouter {
     pub fn route(&self) -> Router {
         Router::new()
             .route("/task/create", post(Self::create_task))
+            .route("/task/create-db", post(Self::create_task_db_only))
+            .route("/task/:id", get(Self::detail))
             .route("/task/update/:id", put(Self::update_task))
             .with_state(self.state.clone())
     }
@@ -157,5 +159,34 @@ impl TaskRouter {
         };
 
         response
+    }
+
+    async fn create_task_db_only(
+        State(state): State<Arc<AppState>>,
+        payload: Result<Valid<Json<TaskCreateDto>>, ValidRejection<JsonRejection>>,
+    ) -> Result<impl IntoResponse, AppError> {
+        let started = Instant::now();
+        let Valid(Json(payload)) = payload.map_err(AppError::from)?;
+
+        let result = state
+            .usecases
+            .task
+            .create_task_db_only(payload.into())
+            .await;
+
+        match result {
+            Ok(id) => {
+                state
+                    .metrics
+                    .observe("/task/create-db", "POST", "2xx", started);
+                Ok(Json(json!({ "id": id })))
+            }
+            Err(err) => {
+                state
+                    .metrics
+                    .observe("/task/create-db", "POST", "5xx", started);
+                Err(err)
+            }
+        }
     }
 }
