@@ -1,7 +1,7 @@
 use std::{
     env,
     fmt::Display,
-    num::{NonZeroU8, NonZeroU16},
+    num::{NonZeroU8, NonZeroU16, NonZeroU32},
     str::FromStr,
 };
 
@@ -12,6 +12,7 @@ use dotenvy::dotenv;
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
+    pub database_max_connections: NonZeroU32,
     pub migration_database_url: String,
     pub host: String,
     pub port: String,
@@ -39,20 +40,21 @@ impl Config {
         };
         Ok(Self {
             database_url,
+            database_max_connections: positive_setting("DATABASE_MAX_CONNECTIONS", "50")?,
             migration_database_url,
             host,
             port,
             rabbit_mq_url,
             rabbitmq_exchange,
-            email_worker_consumers: worker_setting("EMAIL_WORKER_CONSUMERS", "2")?,
-            email_worker_max_in_flight: worker_setting("EMAIL_WORKER_MAX_IN_FLIGHT", "32")?,
-            task_worker_consumers: worker_setting("TASK_WORKER_CONSUMERS", "2")?,
-            task_worker_max_in_flight: worker_setting("TASK_WORKER_MAX_IN_FLIGHT", "32")?,
+            email_worker_consumers: positive_setting("EMAIL_WORKER_CONSUMERS", "2")?,
+            email_worker_max_in_flight: positive_setting("EMAIL_WORKER_MAX_IN_FLIGHT", "32")?,
+            task_worker_consumers: positive_setting("TASK_WORKER_CONSUMERS", "2")?,
+            task_worker_max_in_flight: positive_setting("TASK_WORKER_MAX_IN_FLIGHT", "32")?,
         })
     }
 }
 
-fn parse_worker_setting<T: FromStr>(name: &str, value: &str) -> Result<T>
+fn parse_positive_setting<T: FromStr>(name: &str, value: &str) -> Result<T>
 where
     T::Err: Display,
 {
@@ -63,7 +65,7 @@ where
     })
 }
 
-fn worker_setting<T: FromStr>(name: &str, default: &str) -> Result<T>
+fn positive_setting<T: FromStr>(name: &str, default: &str) -> Result<T>
 where
     T::Err: Display,
 {
@@ -72,7 +74,7 @@ where
         Err(env::VarError::NotPresent) => default.to_owned(),
         Err(err) => return Err(err).with_context(|| format!("failed to read {name}")),
     };
-    parse_worker_setting(name, &value)
+    parse_positive_setting(name, &value)
 }
 
 #[cfg(test)]
@@ -80,24 +82,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn worker_settings_require_positive_values_within_range() {
+    fn positive_settings_require_values_within_range() {
         assert_eq!(
-            parse_worker_setting::<NonZeroU8>("CONSUMERS", "2")
+            parse_positive_setting::<NonZeroU8>("CONSUMERS", "2")
                 .unwrap()
                 .get(),
             2
         );
         assert_eq!(
-            parse_worker_setting::<NonZeroU16>("IN_FLIGHT", "32")
+            parse_positive_setting::<NonZeroU16>("IN_FLIGHT", "32")
                 .unwrap()
                 .get(),
             32
         );
+        assert_eq!(
+            parse_positive_setting::<NonZeroU32>("DATABASE_MAX_CONNECTIONS", "50")
+                .unwrap()
+                .get(),
+            50
+        );
+        for value in ["0", "-1", "invalid", "4294967296"] {
+            assert!(
+                parse_positive_setting::<NonZeroU32>("DATABASE_MAX_CONNECTIONS", value).is_err()
+            );
+        }
         for value in ["0", "-1", "invalid", "256"] {
-            assert!(parse_worker_setting::<NonZeroU8>("CONSUMERS", value).is_err());
+            assert!(parse_positive_setting::<NonZeroU8>("CONSUMERS", value).is_err());
         }
         for value in ["0", "65536", "invalid"] {
-            assert!(parse_worker_setting::<NonZeroU16>("IN_FLIGHT", value).is_err());
+            assert!(parse_positive_setting::<NonZeroU16>("IN_FLIGHT", value).is_err());
         }
     }
 }

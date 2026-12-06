@@ -54,7 +54,7 @@ spec:
             - name: POOL_MODE
               value: transaction
             - name: DEFAULT_POOL_SIZE
-              value: "20"
+              value: "50"
             - name: MAX_DB_CONNECTIONS
               value: "50"
             - name: MAX_CLIENT_CONN
@@ -77,5 +77,5 @@ spec:
               cpu: 50m
               memory: 32Mi
             limits:
-              cpu: 500m
+              cpu: "500m"
               memory: 128Mi

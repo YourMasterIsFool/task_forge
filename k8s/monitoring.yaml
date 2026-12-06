@@ -42,7 +42,7 @@ data:
         static_configs:
           - targets: ["task-forge.task-forge.svc.cluster.local:8080"]
 
-      - job_name: kubernetes-cadvisor
+      - job_name: kubernetes-resource
         scheme: https
         kubernetes_sd_configs:
           - role: node
@@ -57,7 +57,7 @@ data:
             replacement: kubernetes.default.svc:443
           - source_labels: [__meta_kubernetes_node_name]
             target_label: __metrics_path__
-            replacement: /api/v1/nodes/$1/proxy/metrics/cadvisor
+            replacement: /api/v1/nodes/$1/proxy/metrics/resource
 ---
 apiVersion: apps/v1
 kind: Deployment

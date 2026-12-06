@@ -1,9 +1,9 @@
 use std::{sync::Arc, time::Duration};
 
-use anyhow::{anyhow, Context};
+use anyhow::{Context, anyhow};
 use tokio::{
     sync::{mpsc, oneshot},
-    time::{timeout_at, Instant},
+    time::{Instant, timeout_at},
 };
 use uuid::Uuid;
 
@@ -216,7 +216,7 @@ mod tests {
     #[ignore = "requires a dedicated PostgreSQL 18 database in TASK_BATCH_TEST_DATABASE_URL"]
     async fn concurrent_inserts_return_their_own_ids() -> anyhow::Result<()> {
         let url = std::env::var("TASK_BATCH_TEST_DATABASE_URL")?;
-        let database = Arc::new(Database::new(&url).await?);
+        let database = Arc::new(Database::new(&url, std::num::NonZeroU32::MIN).await?);
         sqlx::query(include_str!(
             "../../../../migrations/20261108112021_create_table_task.up.sql"
         ))

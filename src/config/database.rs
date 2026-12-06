@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use sqlx::{Pool, Postgres, postgres::PgPoolOptions};
 
 #[derive(Debug, Clone)]
@@ -6,9 +8,9 @@ pub struct Database {
 }
 
 impl Database {
-    pub async fn new(database_url: &str) -> anyhow::Result<Self> {
+    pub async fn new(database_url: &str, max_connections: NonZeroU32) -> anyhow::Result<Self> {
         let client = PgPoolOptions::new()
-            .max_connections(25)
+            .max_connections(max_connections.get())
             .connect(database_url)
             .await?;
 

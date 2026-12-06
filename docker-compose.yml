@@ -1,6 +1,7 @@
 services:
   postgres:
     image: postgres:18-alpine
+    cpus: "0.5"
     environment:
       POSTGRES_DB: task_forge
       POSTGRES_USER: postgres
@@ -17,6 +18,7 @@ services:
 
   pgbouncer:
     image: edoburu/pgbouncer:v1.26.0-p0
+    cpus: "0.5"
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -25,7 +27,7 @@ services:
       DB_PASSWORD: postgres
       AUTH_TYPE: scram-sha-256
       POOL_MODE: transaction
-      DEFAULT_POOL_SIZE: "20"
+      DEFAULT_POOL_SIZE: "50"
       MAX_DB_CONNECTIONS: "50"
       MAX_CLIENT_CONN: "200"
       MAX_PREPARED_STATEMENTS: "100"
@@ -42,6 +44,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3-management-alpine
+    cpus: "0.5"
     environment:
       RABBITMQ_DEFAULT_USER: task_forge
       RABBITMQ_DEFAULT_PASS: task_forge
@@ -56,10 +59,12 @@ services:
       retries: 10
 
   app:
+    cpus: "0.5"
     build:
       context: .
     environment:
       DATABASE_URL: postgres://postgres:postgres@pgbouncer:5432/task_forge
+      DATABASE_MAX_CONNECTIONS: "50"
       MIGRATION_DATABASE_URL: postgres://postgres:postgres@postgres:5432/task_forge
       HOST: 0.0.0.0
       PORT: 8080

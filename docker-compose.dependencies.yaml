@@ -2,7 +2,7 @@ services:
   postgres:
     image: postgres:18-alpine
     container_name: task-forge-postgres
-    cpus: "2.0"
+    cpus: "0.5"
     environment:
       POSTGRES_DB: task_forge
       POSTGRES_USER: task_forge
@@ -48,7 +48,7 @@ services:
   rabbitmq:
     image: rabbitmq:3-management-alpine
     container_name: task-forge-rabbitmq
-    cpus: "2.0"
+    cpus: "0.5"
     environment:
       RABBITMQ_DEFAULT_USER: task_forge
       RABBITMQ_DEFAULT_PASS: change-me-rabbitmq-password

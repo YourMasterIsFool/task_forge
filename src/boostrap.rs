@@ -133,16 +133,17 @@ pub async fn boostrap() -> anyhow::Result<()> {
     let config = Config::new().context("failed to initialize config")?;
 
     // let init database
-    let migration_database = Database::new(&config.migration_database_url)
-        .await
-        .context("failed to connect to migration database")?;
+    let migration_database =
+        Database::new(&config.migration_database_url, std::num::NonZeroU32::MIN)
+            .await
+            .context("failed to connect to migration database")?;
     sqlx::migrate!("./migrations")
         .run(&migration_database.client)
         .await
         .context("Failed run database migrations")?;
     migration_database.client.close().await;
 
-    let database = Database::new(&config.database_url)
+    let database = Database::new(&config.database_url, config.database_max_connections)
         .await
         .context("failed to connect to application database")?;
 

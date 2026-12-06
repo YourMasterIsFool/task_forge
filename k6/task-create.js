@@ -38,11 +38,41 @@ if ((mode === 'detail' || mode === 'both') && !__ENV.TASK_ID) {
   throw new Error('TASK_ID is required for MODE=detail or MODE=both');
 }
 
+const duration = __ENV.DURATION;
+const iterations = duration || __ENV.ITERATIONS === undefined ? null : Number(__ENV.ITERATIONS);
+const vus = Number(__ENV.VUS ?? 1);
+
+if (duration || iterations !== null) {
+  const settings = duration ? { VUS: vus } : { ITERATIONS: iterations, VUS: vus };
+  for (const [name, value] of Object.entries(settings)) {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new Error(`${name} must be a positive integer`);
+    }
+  }
+  if (!duration && vus > iterations) {
+    throw new Error('VUS must not exceed ITERATIONS');
+  }
+}
+
 export const options = {
   discardResponseBodies: true,
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
 
-  scenarios: {
+  scenarios: duration ? {
+    fixed_duration: {
+      executor: 'constant-vus',
+      vus,
+      duration,
+      gracefulStop: '30s',
+    },
+  } : iterations !== null ? {
+    fixed_iterations: {
+      executor: 'shared-iterations',
+      iterations,
+      vus,
+      maxDuration: __ENV.MAX_DURATION || '10m',
+    },
+  } : {
     ...(mode === 'create' || mode === 'create-db' || mode === 'postgres' || mode === 'rabbit' || mode === 'batch-rabbit' || mode === 'both'
       ? {
           task_creation: {

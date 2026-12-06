@@ -94,15 +94,20 @@ impl TaskRouter {
 
         let usecases = state.usecases.as_ref();
 
-        let result = usecases.task.detail_task(id).await.map_err(|err| {
-            state
-                .metrics
-                .observe("/task/update/:id", "GET", "5xx", started);
-
-            err
-        })?;
-
-        Ok(Json(json!(result)))
+        match usecases.task.detail_task(id).await {
+            Ok(task) => {
+                state.metrics.observe("/task/:id", "GET", "2xx", started);
+                Ok(Json(json!(task)))
+            }
+            Err(err) => {
+                let status = match &err {
+                    AppError::HttpException { code, .. } if (400..500).contains(code) => "4xx",
+                    _ => "5xx",
+                };
+                state.metrics.observe("/task/:id", "GET", status, started);
+                Err(err)
+            }
+        }
     }
 
     async fn update_task(

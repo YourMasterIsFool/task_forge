@@ -46,7 +46,7 @@ spec:
               memory: 32Mi
       containers:
         - name: task-forge
-          image: task-forge:batch-v2
+          image: task-forge:detail-metrics-v1
           imagePullPolicy: Never
           ports:
             - name: http
@@ -57,6 +57,8 @@ spec:
                 secretKeyRef:
                   name: task-forge-db
                   key: url
+            - name: DATABASE_MAX_CONNECTIONS
+              value: "50"
             - name: MIGRATION_DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -98,7 +100,7 @@ spec:
               cpu: 500m
               memory: 192Mi
             limits:
-              cpu: "2"
+              cpu: "500m"
               memory: 1Gi
           startupProbe:
             httpGet:
@@ -146,8 +148,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: task-forge
-  minReplicas: 2
-  maxReplicas: 3
+  minReplicas: 1
+  maxReplicas: 1
   metrics:
     - type: Resource
       resource:
